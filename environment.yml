@@ -1,0 +1,64 @@
+# =============================================================================
+# micromamba environment specification — devpod base
+# =============================================================================
+# Single source of truth for all conda/mamba-managed packages.
+# Add new tools here rather than as ad-hoc RUN commands in the Dockerfile.
+#
+# Channel is NOT specified here — injected at build time via micromamba global
+# config (Dockerfile step 4), so the same file works against conda-forge
+# locally and the internal mirror in CI.
+#
+# Scope: CLI tools that LazyVim expects to find on PATH, plus neovim itself.
+# Deliberately excluded:
+#   - LSP servers / formatters / linters  → managed by Mason inside Neovim
+#   - Neovim plugins                      → managed by lazy.nvim on first start
+#   - JDK / Java toolchain                → separate layer, TBD
+# =============================================================================
+
+dependencies:
+  # ---------------------------------------------------------------------------
+  # Editor
+  # IMPORTANT: on conda-forge the Neovim editor is packaged as `nvim`.
+  #            `neovim` is the old Python client (last updated 2018) — do not
+  #            use it here.
+  # Ubuntu 20.04 apt ships 0.4.3 — completely unsuitable for LazyVim.
+  # conda-forge tracks upstream releases within days.
+  # ---------------------------------------------------------------------------
+  - nvim>=0.11
+
+  # ---------------------------------------------------------------------------
+  # Tools LazyVim expects on PATH
+  # All versions here are substantially newer than Ubuntu 20.04 apt provides.
+  # ---------------------------------------------------------------------------
+
+  # ripgrep: apt ships 11.0.2; conda-forge has 14.x
+  # Used by Telescope, Snacks live_grep, and LazyVim's grep keymaps
+  - ripgrep>=14
+
+  # fd-find: apt ships 7.4.0; conda-forge has 10.x
+  # Used by Telescope, Snacks file finder, LazyVim file pickers
+  # NOTE: apt's fd-find (7.x) is too old — flag/behaviour changes in 8.x+
+  #       broke compatibility with several LazyVim integrations
+  - fd-find>=10
+
+  # fzf: fuzzy finder used by several plugins and shell integrations
+  - fzf
+
+  # lazygit: TUI git client with first-class LazyVim integration
+  - lazygit
+
+  # git: ensure a modern version is available (apt has 2.25 on focal)
+  - git>=2.40
+
+  # ---------------------------------------------------------------------------
+  # General dev utilities
+  # ---------------------------------------------------------------------------
+
+  # jq: JSON processing; useful for debugging API responses, k8s manifests, etc.
+  - jq
+
+  # tree-sitter: CLI used by nvim-treesitter to compile grammars
+  - tree-sitter
+
+  # delta: pager for git diffs with syntax highlighting
+  - git-delta

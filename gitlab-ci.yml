@@ -1,0 +1,139 @@
+# =============================================================================
+# .gitlab-ci.yml — devpod image build pipeline
+# =============================================================================
+# Runs on company-internal GitLab runners (no internet access).
+# All dependencies resolved via:
+#   - Internal apt mirror        (configured in the runner base image / apt sources)
+#   - Internal conda mirror      (CONDA_CHANNEL CI variable)
+#   - Internal artifact server   (MICROMAMBA_URL CI variable)
+#   - Internal container registry (INTERNAL_REGISTRY CI variable)
+# =============================================================================
+
+variables:
+  # ---------------------------------------------------------------------------
+  # Set these in GitLab → Settings → CI/CD → Variables
+  # Mark REGISTRY_PASSWORD as masked.
+  # ---------------------------------------------------------------------------
+
+  INTERNAL_REGISTRY: "registry.example.internal"
+  IMAGE_NAME: "devpod/java"
+  IMAGE_TAG: "${CI_COMMIT_SHORT_SHA}"
+
+  # Internal micromamba binary — host the static binary on Nexus/Artifactory
+  # generic repository and point this variable at it.
+  MICROMAMBA_URL: "https://artifacts.example.internal/generic/micromamba/1.5.10/micromamba-linux-64"
+
+  # Internal conda mirror — Nexus/Artifactory conda proxy of conda-forge
+  CONDA_CHANNEL: "https://artifacts.example.internal/repository/conda-proxy"
+
+  # Podman settings
+  STORAGE_DRIVER: "overlay"
+  BUILDAH_FORMAT: "docker"
+
+stages:
+  - build
+  - test
+  - publish
+
+# -----------------------------------------------------------------------------
+# Build
+# -----------------------------------------------------------------------------
+build:image:
+  stage: build
+  tags:
+    - podman
+  script:
+    - echo "▶ Building ${INTERNAL_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG} ..."
+    - |
+      podman build \
+        --format docker \
+        --storage-driver "${STORAGE_DRIVER}" \
+        --tag "${INTERNAL_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}" \
+        --tag "${INTERNAL_REGISTRY}/${IMAGE_NAME}:latest" \
+        --build-arg MICROMAMBA_URL="${MICROMAMBA_URL}" \
+        --build-arg CONDA_CHANNEL="${CONDA_CHANNEL}" \
+        --file Dockerfile \
+        .
+    - echo "✔ Build successful"
+    # Save to tar for the test stage — avoids pushing an untested image
+    - |
+      podman save \
+        --output image.tar \
+        "${INTERNAL_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+  artifacts:
+    paths:
+      - image.tar
+    expire_in: 1 hour
+
+# -----------------------------------------------------------------------------
+# Smoke tests
+# -----------------------------------------------------------------------------
+test:smoke:
+  stage: test
+  tags:
+    - podman
+  needs:
+    - build:image
+  script:
+    - podman load --input image.tar
+    - |
+      run() {
+        podman run --rm \
+          "${INTERNAL_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}" \
+          zsh -c "$1"
+      }
+
+      echo "▶ neovim version..."
+      run 'nvim --version | head -1'
+
+      echo "▶ neovim >= 0.10..."
+      run 'nvim --version | head -1 | grep -E "v0\.(1[0-9])|v[1-9]"'
+
+      echo "▶ ripgrep version..."
+      run 'rg --version | head -1'
+
+      echo "▶ ripgrep >= 14..."
+      run 'rg --version | head -1 | grep -E "ripgrep 1[4-9]\."'
+
+      echo "▶ fd version..."
+      run 'fd --version'
+
+      echo "▶ fd >= 10..."
+      run 'fd --version | grep -E "^fd [1-9][0-9]\."'
+
+      echo "▶ zsh..."
+      run 'zsh --version'
+
+      echo "▶ lazygit..."
+      run 'lazygit --version'
+
+      echo "▶ micromamba..."
+      run 'micromamba --version'
+
+      echo "▶ stow..."
+      run 'stow --version | head -1'
+
+      echo "✔ All smoke tests passed"
+
+# -----------------------------------------------------------------------------
+# Publish — only on main branch after tests pass
+# -----------------------------------------------------------------------------
+publish:image:
+  stage: publish
+  tags:
+    - podman
+  needs:
+    - test:smoke
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - podman load --input image.tar
+    - echo "▶ Logging in to ${INTERNAL_REGISTRY} ..."
+    - podman login
+        --username "${REGISTRY_USER}"
+        --password "${REGISTRY_PASSWORD}"
+        "${INTERNAL_REGISTRY}"
+    - echo "▶ Pushing ${IMAGE_NAME}:${IMAGE_TAG} ..."
+    - podman push "${INTERNAL_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+    - podman push "${INTERNAL_REGISTRY}/${IMAGE_NAME}:latest"
+    - echo "✔ Published"
